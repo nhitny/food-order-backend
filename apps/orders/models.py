@@ -61,6 +61,30 @@ class OrderSession(models.Model):
         )['total'] or 0
         return total
 
+    def get_remaining_amount(self):
+        """Calculate total amount remaining to be paid"""
+        from apps.orders.models import OrderItem
+        total = OrderItem.objects.filter(
+            batch__session=self,
+            status='ACTIVE',
+            is_paid=False
+        ).aggregate(
+            total=Sum(F('quantity') * F('price_at_time'))
+        )['total'] or 0
+        return total
+
+    def get_paid_amount(self):
+        """Calculate total amount already paid"""
+        from apps.orders.models import OrderItem
+        total = OrderItem.objects.filter(
+            batch__session=self,
+            status='ACTIVE',
+            is_paid=True
+        ).aggregate(
+            total=Sum(F('quantity') * F('price_at_time'))
+        )['total'] or 0
+        return total
+
 
 class OrderBatch(models.Model):
     """Each time customer orders more items"""
@@ -95,6 +119,7 @@ class OrderItem(models.Model):
     price_at_time = models.DecimalField(max_digits=10, decimal_places=2)
     note = models.TextField(blank=True, null=True)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='ACTIVE')
+    is_paid = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     

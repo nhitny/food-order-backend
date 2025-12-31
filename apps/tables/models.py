@@ -8,6 +8,7 @@ class Table(models.Model):
     STATUS_CHOICES = [
         ('EMPTY', 'Empty'),
         ('OCCUPIED', 'Occupied'),
+        ('PARTIAL', 'Partially Paid'),
     ]
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -26,6 +27,11 @@ class Table(models.Model):
     def set_occupied(self):
         """Mark table as occupied"""
         self.status = 'OCCUPIED'
+        self.save()
+    
+    def set_partial(self):
+        """Mark table as partially paid"""
+        self.status = 'PARTIAL'
         self.save()
     
     def set_empty(self):

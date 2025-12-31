@@ -38,9 +38,8 @@ class OrderSessionViewSet(viewsets.ModelViewSet):
             table=table,
             opened_by_id=user_id
         )
-        
-        # Mark table as occupied
-        table.set_occupied()
+        # Note: Table status remains EMPTY until items are added
+
         
         serializer = self.get_serializer(session)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -61,6 +60,10 @@ class OrderSessionViewSet(viewsets.ModelViewSet):
             session=session,
             created_by_id=user_id
         )
+        
+        # Mark table as occupied when first batch is added
+        if session.table.status == 'EMPTY':
+            session.table.set_occupied()
         
         serializer = OrderBatchSerializer(batch)
         return Response(serializer.data, status=status.HTTP_201_CREATED)

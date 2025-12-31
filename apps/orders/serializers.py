@@ -10,7 +10,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrderItem
         fields = ['id', 'batch', 'item', 'item_details', 'quantity', 'price_at_time', 
-                  'note', 'status', 'subtotal', 'created_at', 'updated_at']
+                  'note', 'status', 'subtotal', 'is_paid', 'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
 
@@ -38,12 +38,14 @@ class OrderBatchSerializer(serializers.ModelSerializer):
 class OrderSessionSerializer(serializers.ModelSerializer):
     batches = OrderBatchSerializer(many=True, read_only=True)
     total_amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True, source='get_active_items_total')
+    remaining_amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True, source='get_remaining_amount')
+    paid_amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True, source='get_paid_amount')
     table_name = serializers.CharField(source='table.name', read_only=True)
     
     class Meta:
         model = OrderSession
         fields = ['id', 'table', 'table_name', 'group', 'opened_by', 'status', 
-                  'opened_at', 'closed_at', 'batches', 'total_amount']
+                  'opened_at', 'closed_at', 'batches', 'total_amount', 'remaining_amount', 'paid_amount']
         read_only_fields = ['id', 'opened_at', 'closed_at']
 
 

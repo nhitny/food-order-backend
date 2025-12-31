@@ -6,7 +6,7 @@ from django.db.models import Sum
 from django.utils import timezone
 from .models import Payment
 from .serializers import PaymentSerializer, CheckoutSerializer
-from apps.orders.models import OrderSession, OrderGroup
+from apps.orders.models import OrderSession, OrderGroup, OrderItem
 
 
 class PaymentViewSet(viewsets.ModelViewSet):
@@ -24,7 +24,7 @@ class PaymentViewSet(viewsets.ModelViewSet):
         
         if session_id:
             session = get_object_or_404(OrderSession, id=session_id)
-            total_amount = session.get_active_items_total()
+            total_amount = session.get_remaining_amount()
             
             # Create payment
             payment = Payment.objects.create(
@@ -34,6 +34,13 @@ class PaymentViewSet(viewsets.ModelViewSet):
                 paid_by_id=serializer.validated_data['paid_by'],
                 note=serializer.validated_data.get('note', '')
             )
+            
+            # Mark all unpaid items as paid
+            OrderItem.objects.filter(
+                batch__session=session,
+                is_paid=False,
+                status='ACTIVE'
+            ).update(is_paid=True)
             
             # Close session
             session.status = 'PAID'
@@ -167,3 +174,93 @@ class PaymentViewSet(viewsets.ModelViewSet):
             {'error': 'Must provide either session_id or group_id'},
             status=status.HTTP_400_BAD_REQUEST
         )
+
+    @action(detail=False, methods=['post'])
+    def checkout_items(self, request):
+        """Checkout specific items with quantities"""
+        session_id = request.data.get('session_id')
+        items_payload = request.data.get('items', []) # List of {id: uuid, quantity: int}
+        payment_method = request.data.get('payment_method', 'CASH')
+        paid_by_id = request.data.get('paid_by')
+        
+        if not session_id or not items_payload:
+            return Response({'error': 'Missing session_id or items'}, status=status.HTTP_400_BAD_REQUEST)
+
+        session = get_object_or_404(OrderSession, id=session_id)
+        
+        total_amount = 0
+        
+        # Process items
+        for item_data in items_payload:
+            item_id = item_data.get('id')
+            pay_qty = int(item_data.get('quantity', 0))
+            
+            if pay_qty <= 0:
+                continue
+                
+            try:
+                order_item = OrderItem.objects.get(id=item_id, batch__session=session, is_paid=False)
+                
+                if pay_qty >= order_item.quantity:
+                    # Pay fully
+                    order_item.is_paid = True
+                    order_item.save()
+                    total_amount += (order_item.quantity * order_item.price_at_time)
+                else:
+                    # Partial pay - SPLIT ITEM
+                    # 1. Calculate cost for paid part
+                    total_amount += (pay_qty * order_item.price_at_time)
+                    
+                    # 2. Reduce quantity of the original (unpaid) item
+                    order_item.quantity -= pay_qty
+                    order_item.save()
+                    
+                    # 3. Create new PAID item with the paid quantity
+                    OrderItem.objects.create(
+                        batch=order_item.batch,
+                        item=order_item.item,
+                        quantity=pay_qty,
+                        price_at_time=order_item.price_at_time,
+                        note=order_item.note,
+                        status=order_item.status,
+                        is_paid=True
+                    )
+            except OrderItem.DoesNotExist:
+                continue
+             
+        if total_amount == 0:
+             return Response({'error': 'No items processed'}, status=status.HTTP_400_BAD_REQUEST)
+            
+        # Create payment
+        payment = Payment.objects.create(
+            session=session,
+            amount=total_amount,
+            payment_method=payment_method,
+            paid_by_id=paid_by_id
+        )
+        
+        # Check remaining unpaid items in session
+        remaining_items = OrderItem.objects.filter(
+            batch__session=session,
+            is_paid=False,
+            status='ACTIVE'
+        ).exists()
+        
+        if not remaining_items:
+            # All paid
+            session.status = 'PAID'
+            session.closed_at = timezone.now()
+            session.save()
+            session.table.set_empty()
+            message = 'All items paid. Session closed.'
+        else:
+            # Partial payment
+            if session.table.status != 'PARTIAL':
+                session.table.set_partial()
+            message = 'Items paid successfully.'
+            
+        return Response({
+            'payment_id': str(payment.id),
+            'amount_paid': total_amount,
+            'message': message
+        })
